@@ -68,7 +68,7 @@
 **编译要求**：推荐 Xcode 26+。`NSGlassEffectView` 已用 `#if compiler(>=6.2)` 隔离，旧版 Xcode 编译时会去掉玻璃效果（未在旧 Xcode 上实测）。
 
 ```bash
-git clone <本仓库地址> Temperature-Bar
+git clone https://github.com/hajgawh/Temperature-Bar_macOS.git Temperature-Bar
 cd Temperature-Bar
 
 make app       # release 构建 + 编译多语言字符串 + 打包 TemperatureBar.app（ad-hoc 签名）
