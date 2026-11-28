@@ -91,7 +91,8 @@ let cases: [(temp: Double?, label: Bool, dark: Bool, name: String)] = [
     (32.4, false, true, "32.4-green"),
     (36.8, true, true, "36.8-green-label"),
     (38.5, false, true, "38.5-yellow"),
-    (40.3, false, true, "40.3-red"),
+    (39.3, false, true, "39.3-red"),
+    (40.3, false, true, "40.3-purple"),
     (41.5, true, true, "41.5-purple-label"),
     (36.8, false, false, "light-36.8-green"),
 ]

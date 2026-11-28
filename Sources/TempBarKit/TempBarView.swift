@@ -5,8 +5,9 @@ import AppKit
 /// 颜色规则：
 /// - < 30°C   翠绿，进度条只露最左边一点点
 /// - 30–36.9°C 绿色
-/// - 37–39.9°C 黄色
-/// - ≥ 40°C   占满整条：40–40.9 红，≥41 紫（脉冲闪烁，表示爆表）
+/// - 37–38.9°C 黄色
+/// - 39–39.9°C 红色
+/// - ≥ 40°C   占满整条，高饱和紫色（脉冲闪烁，表示爆表）
 final class TempBarContentView: NSView {
     var temperature: Double? {
         didSet {
@@ -54,7 +55,7 @@ final class TempBarContentView: NSView {
     private static let green = NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)   // #34C759
     private static let yellow = NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)  // #FFD60A
     private static let red = NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)     // #FF453A
-    private static let purple = NSColor(srgbRed: 0.75, green: 0.35, blue: 0.95, alpha: 1)  // #BF5AF2
+    private static let purple = NSColor(srgbRed: 0.64, green: 0.12, blue: 0.98, alpha: 1)  // #A31FFA，高饱和爆表紫
 
     private static let trackColor = NSColor(name: nil) { appearance in
         isDark(appearance) ? NSColor.white.withAlphaComponent(0.17) : NSColor.black.withAlphaComponent(0.10)
@@ -96,8 +97,8 @@ final class TempBarContentView: NSView {
         switch t {
         case ..<30: return (0.10, Self.emerald)
         case 30..<37: return (progress, Self.green)
-        case 37..<40: return (progress, Self.yellow)
-        case 40..<41: return (1, Self.red)
+        case 37..<39: return (progress, Self.yellow)
+        case 39..<40: return (progress, Self.red)
         default: return (1, Self.purple)
         }
     }
@@ -122,9 +123,9 @@ final class TempBarContentView: NSView {
         textLayer.foregroundColor = resolvedCGColor(Self.textColor)
     }
 
-    /// ≥41°C 时进度条缓慢呼吸闪烁
+    /// ≥40°C 时进度条缓慢呼吸闪烁
     private func updatePulse() {
-        let overheat = temperature.map { $0 >= 41 } ?? false
+        let overheat = temperature.map { $0 >= 40 } ?? false
         if overheat, fillLayer.animation(forKey: "pulse") == nil {
             let anim = CABasicAnimation(keyPath: "opacity")
             anim.fromValue = 1.0
