@@ -1,28 +1,71 @@
 import AppKit
 
+/// 配色方案
+public enum ColorPalette: String, CaseIterable, Codable {
+    /// 绿 → 黄 → 红 → 紫
+    case standard
+    /// Okabe–Ito 色板：浅蓝 → 蓝 → 黄 → 橙 → 朱红，红绿色弱可区分
+    case colorblind
+
+    public func color(for level: HeatLevel) -> NSColor {
+        switch self {
+        case .standard:
+            switch level {
+            case .cool: return NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 1)     // #34D399
+            case .normal: return NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)   // #34C759
+            case .warm: return NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)     // #FFD60A
+            case .hot: return NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)      // #FF453A
+            case .critical: return NSColor(srgbRed: 0.64, green: 0.12, blue: 0.98, alpha: 1) // #A31FFA
+            }
+        case .colorblind:
+            switch level {
+            case .cool: return NSColor(srgbRed: 0.34, green: 0.71, blue: 0.91, alpha: 1)     // #56B4E9
+            case .normal: return NSColor(srgbRed: 0.00, green: 0.45, blue: 0.70, alpha: 1)   // #0072B2
+            case .warm: return NSColor(srgbRed: 0.94, green: 0.89, blue: 0.26, alpha: 1)     // #F0E442
+            case .hot: return NSColor(srgbRed: 0.90, green: 0.62, blue: 0.00, alpha: 1)      // #E69F00
+            case .critical: return NSColor(srgbRed: 0.84, green: 0.37, blue: 0.00, alpha: 1) // #D55E00
+            }
+        }
+    }
+}
+
 /// 状态栏内容视图：胶囊形底轨 + 彩色进度条 + 可选温度数值
 ///
-/// 颜色规则：
-/// - < 30°C   翠绿，进度条只露最左边一点点
-/// - 30–36.9°C 绿色
-/// - 37–38.9°C 黄色
-/// - 39–39.9°C 红色
-/// - ≥ 40°C   占满整条，高饱和紫色（脉冲闪烁，表示爆表）
+/// 档位、比例由 `TemperatureScale` 决定（带迟滞），颜色由 `ColorPalette` 决定。
+/// 爆表档在未开启"减弱动态效果"时缓慢呼吸闪烁。
 final class TempBarContentView: NSView {
     var temperature: Double? {
         didSet {
-            updateFill()
-            updateText()
-            needsLayout = true
+            guard temperature != oldValue else { return }
+            stateDidChange()
         }
     }
 
     var showLabel: Bool {
         didSet {
+            guard showLabel != oldValue else { return }
             needsLayout = true
             updateText()
         }
     }
+
+    var scale: TemperatureScale = .default {
+        didSet {
+            guard scale != oldValue else { return }
+            level = nil
+            stateDidChange()
+        }
+    }
+
+    var palette: ColorPalette = .standard {
+        didSet { updateFill() }
+    }
+
+    var unit: TemperatureUnit = .celsius {
+        didSet { updateText() }
+    }
+
+    private(set) var level: HeatLevel?
 
     private let fillLayer = CALayer()
     private let textLayer = CATextLayer()
@@ -35,27 +78,48 @@ final class TempBarContentView: NSView {
         guard let layer = layer else { return }
         layer.masksToBounds = true
 
+        // 关闭隐式动画：frame / 颜色变化立即生效，行为可预期
+        let noActions: [String: CAAction] = ["bounds": NSNull(), "position": NSNull(),
+                                             "frame": NSNull(), "backgroundColor": NSNull(),
+                                             "contents": NSNull(), "hidden": NSNull()]
+        fillLayer.actions = noActions
+        textLayer.actions = noActions
+
         layer.addSublayer(fillLayer)
-        textLayer.alignmentMode = .right
+        textLayer.alignmentMode = .left
+        textLayer.font = font
+        textLayer.fontSize = 11
         textLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         layer.addSublayer(textLayer)
 
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(accessibilityOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+
         refreshColors()
-        updateFill()
-        updateText()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // MARK: - 颜色
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
 
-    private static let emerald = NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 1) // #34D399
-    private static let green = NSColor(srgbRed: 0.20, green: 0.78, blue: 0.35, alpha: 1)   // #34C759
-    private static let yellow = NSColor(srgbRed: 1.00, green: 0.84, blue: 0.04, alpha: 1)  // #FFD60A
-    private static let red = NSColor(srgbRed: 1.00, green: 0.27, blue: 0.23, alpha: 1)     // #FF453A
-    private static let purple = NSColor(srgbRed: 0.64, green: 0.12, blue: 0.98, alpha: 1)  // #A31FFA，高饱和爆表紫
+    private func stateDidChange() {
+        if let t = temperature, TemperatureScale.isPlausible(t), scale.isValid {
+            level = scale.level(for: t, previous: level)
+        } else {
+            level = nil
+        }
+        updateFill()
+        updateText()
+        updatePulse()
+        needsLayout = true
+    }
+
+    // MARK: - 颜色
 
     private static let trackColor = NSColor(name: nil) { appearance in
         isDark(appearance) ? NSColor.white.withAlphaComponent(0.17) : NSColor.black.withAlphaComponent(0.10)
@@ -83,50 +147,48 @@ final class TempBarContentView: NSView {
         refreshColors()
     }
 
+    /// 在不同缩放比例的显示器间移动时更新文字渲染分辨率，避免发虚
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        textLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
     private func refreshColors() {
         layer?.backgroundColor = resolvedCGColor(Self.trackColor)
         updateFill()
         updateText()
     }
 
-    // MARK: - 温度 → 比例 / 颜色
-
-    private var fillStyle: (fraction: CGFloat, color: NSColor)? {
-        guard let t = temperature, t > 0, t < 120 else { return nil }
-        let progress = CGFloat(min(1, max(0.10, (t - 30) / 10)))
-        switch t {
-        case ..<30: return (0.10, Self.emerald)
-        case 30..<37: return (progress, Self.green)
-        case 37..<39: return (progress, Self.yellow)
-        case 39..<40: return (progress, Self.red)
-        default: return (1, Self.purple)
-        }
-    }
-
     private func updateFill() {
-        if let style = fillStyle {
+        if let level {
             fillLayer.isHidden = false
-            fillLayer.backgroundColor = resolvedCGColor(style.color)
+            fillLayer.backgroundColor = resolvedCGColor(palette.color(for: level))
         } else {
             fillLayer.isHidden = true
         }
     }
 
     private func updateText() {
-        guard let t = temperature else {
+        guard let t = temperature, TemperatureScale.isPlausible(t) else {
             textLayer.string = nil
             return
         }
-        textLayer.string = String(format: "%.1f°", t)
-        textLayer.font = font
-        textLayer.fontSize = 11
+        textLayer.string = unit.compactFormat(t)
         textLayer.foregroundColor = resolvedCGColor(Self.textColor)
     }
 
-    /// ≥40°C 时进度条缓慢呼吸闪烁
+    // MARK: - 呼吸动画
+
+    @objc private func accessibilityOptionsChanged() {
+        fillLayer.removeAnimation(forKey: "pulse")
+        updatePulse()
+    }
+
+    /// 爆表时进度条缓慢呼吸闪烁；尊重系统"减弱动态效果"
     private func updatePulse() {
-        let overheat = temperature.map { $0 >= 40 } ?? false
-        if overheat, fillLayer.animation(forKey: "pulse") == nil {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let shouldPulse = level == .critical && !reduceMotion
+        if shouldPulse, fillLayer.animation(forKey: "pulse") == nil {
             let anim = CABasicAnimation(keyPath: "opacity")
             anim.fromValue = 1.0
             anim.toValue = 0.55
@@ -135,7 +197,7 @@ final class TempBarContentView: NSView {
             anim.repeatCount = .infinity
             anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             fillLayer.add(anim, forKey: "pulse")
-        } else if !overheat {
+        } else if !shouldPulse {
             fillLayer.removeAnimation(forKey: "pulse")
         }
     }
@@ -145,20 +207,31 @@ final class TempBarContentView: NSView {
     override func layout() {
         super.layout()
         guard let layer = layer, bounds.width > 1, bounds.height > 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
         layer.cornerRadius = bounds.height / 2
 
         let inset: CGFloat = 3
         // 空间不足以同时容纳条和文字时，放弃文字，保证温度条完整（条至少 40pt）
         let barRect = bounds.insetBy(dx: inset + 1, dy: inset)
-        let labelVisible = showLabel && barRect.width - 36 - 4 >= 40
-        let labelWidth: CGFloat = labelVisible ? 36 : 0
+        let measuredLabelWidth: CGFloat = (textLayer.string as? String).map {
+            ceil(($0 as NSString).size(withAttributes: [.font: font]).width)
+        } ?? 0
+        // 胶囊左右端是半圆弧（半径 ≈ 8pt），文字额外向右让出 4pt 避免贴边
+        let textLeadingInset: CGFloat = 4
+        let labelSlotWidth = textLeadingInset + measuredLabelWidth
+        let labelVisible = showLabel && measuredLabelWidth > 0 && barRect.width - labelSlotWidth - 4 >= 40
+        let occupiedLabelWidth: CGFloat = labelVisible ? labelSlotWidth : 0
         let gap: CGFloat = labelVisible ? 4 : 0
-        let barWidth = max(1, barRect.width - labelWidth - gap)
+        let barWidth = max(1, barRect.width - occupiedLabelWidth - gap)
         let barHeight = min(barRect.height, 11)
 
-        if let style = fillStyle {
-            let fillWidth = min(barWidth, max(8, barWidth * style.fraction))
-            fillLayer.frame = NSRect(x: barRect.minX + labelWidth + gap,
+        if let level, let t = temperature {
+            let fraction = CGFloat(scale.fraction(for: t, level: level))
+            let fillWidth = min(barWidth, max(8, barWidth * fraction))
+            fillLayer.frame = NSRect(x: barRect.minX + occupiedLabelWidth + gap,
                                      y: bounds.midY - barHeight / 2,
                                      width: fillWidth,
                                      height: barHeight)
@@ -171,20 +244,26 @@ final class TempBarContentView: NSView {
         if labelVisible {
             textLayer.isHidden = false
             let textHeight: CGFloat = 14
-            textLayer.frame = NSRect(x: barRect.minX,
+            textLayer.frame = NSRect(x: barRect.minX + textLeadingInset,
                                      y: (bounds.height - textHeight) / 2,
-                                     width: labelWidth,
+                                     width: measuredLabelWidth,
                                      height: textHeight)
         } else {
             textLayer.isHidden = true
         }
-
-        updatePulse()
     }
 }
 
 /// 状态栏整体控件：macOS 26+ 用 NSGlassEffectView 包一层液态玻璃，旧系统退化为半透明胶囊
 public final class TempBarView: NSView {
+    /// 状态栏项宽度：仅温度条 / 温度条 + 数值
+    public static let compactWidth: CGFloat = 64
+    public static let labeledWidth: CGFloat = 106
+
+    public static func preferredWidth(showLabel: Bool) -> CGFloat {
+        showLabel ? labeledWidth : compactWidth
+    }
+
     private let content = TempBarContentView()
     private var glassView: NSView?
 
@@ -198,18 +277,38 @@ public final class TempBarView: NSView {
         set { content.showLabel = newValue }
     }
 
+    public var scale: TemperatureScale {
+        get { content.scale }
+        set { content.scale = newValue }
+    }
+
+    public var palette: ColorPalette {
+        get { content.palette }
+        set { content.palette = newValue }
+    }
+
+    public var unit: TemperatureUnit {
+        get { content.unit }
+        set { content.unit = newValue }
+    }
+
+    /// 当前档位（带迟滞），无读数时为 nil
+    public var level: HeatLevel? { content.level }
+
     public init(frame: NSRect, useGlass: Bool = true) {
         super.init(frame: frame)
         wantsLayer = true
 
+        #if compiler(>=6.2)
         if useGlass, #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.contentView = content
             addSubview(glass)
             glassView = glass
-        } else {
-            addSubview(content)
+            return
         }
+        #endif
+        addSubview(content)
     }
 
     public required init?(coder: NSCoder) {
@@ -220,12 +319,14 @@ public final class TempBarView: NSView {
         super.layout()
         let inset = max(2, bounds.height * 0.13)
         let pill = bounds.insetBy(dx: 0.5, dy: inset)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = glassView as? NSGlassEffectView {
             glass.frame = pill
             glass.cornerRadius = pill.height / 2
             content.frame = glass.bounds
-        } else {
-            content.frame = pill
+            return
         }
+        #endif
+        content.frame = pill
     }
 }

@@ -5,19 +5,34 @@ import TempBarKit
 // 离屏渲染温度条各状态，输出 PNG 供视觉检查（不进入正式 App）。
 // 用真实离屏 NSWindow 走 display()/cacheDisplay 标准捕获路径；
 // NSGlassEffectView 需要窗口背景，离屏时走非玻璃降级路径。
+//
+// `TempBarPreview --probe`：打印本机真实传感器读数（SMC + IORegistry），用于排查机型兼容性。
+
+if CommandLine.arguments.contains("--probe") {
+    let reading = BatteryMonitor().readAll(includeRegistry: true)
+    func fmt(_ v: Double?) -> String { v.map { String(format: "%.2f °C", $0) } ?? "n/a" }
+    print("SMC open:          \(SMC.shared.isOpen)")
+    print("TB1T (Battery 1):  \(fmt(reading.battery1))")
+    print("TB2T (Battery 2):  \(fmt(reading.battery2))")
+    print("IORegistry pack:   \(fmt(reading.pack))")
+    exit(0)
+}
 
 let dir = "/tmp/tempbar-preview"
 try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
 /// 返回 PNG 数据 + 非背景像素占比（0~1）+ 布局检查结果（nil=未检查），用于程序化断言渲染非空
-func render(temp: Double?, label: Bool, dark: Bool, name: String, width: CGFloat? = nil, checkLayout: Bool = false) -> (png: Data, ink: Double, layoutOK: Bool?) {
+func render(temp: Double?, label: Bool, dark: Bool, name: String, width: CGFloat? = nil, checkLayout: Bool = false,
+            palette: ColorPalette = .standard, unit: TemperatureUnit = .celsius) -> (png: Data, ink: Double, layoutOK: Bool?) {
     var layoutOK: Bool? = nil
-    let width: CGFloat = width ?? (label ? 106 : 64)
+    let width: CGFloat = width ?? TempBarView.preferredWidth(showLabel: label)
     let height: CGFloat = 22
 
     let view = TempBarView(frame: NSRect(x: 0, y: 0, width: width, height: height), useGlass: false)
     view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     view.showLabel = label
+    view.palette = palette
+    view.unit = unit
     view.temperature = temp
 
     let bg = dark ? NSColor(white: 0.25, alpha: 1) : NSColor(white: 0.8, alpha: 1)
@@ -86,20 +101,24 @@ func render(temp: Double?, label: Bool, dark: Bool, name: String, width: CGFloat
     return (png, ink, layoutOK)
 }
 
-let cases: [(temp: Double?, label: Bool, dark: Bool, name: String)] = [
-    (25.0, false, true, "25-emerald"),
-    (32.4, false, true, "32.4-green"),
-    (36.8, true, true, "36.8-green-label"),
-    (38.5, false, true, "38.5-yellow"),
-    (39.3, false, true, "39.3-red"),
-    (40.3, false, true, "40.3-purple"),
-    (41.5, true, true, "41.5-purple-label"),
-    (36.8, false, false, "light-36.8-green"),
+let cases: [(temp: Double?, label: Bool, dark: Bool, name: String, palette: ColorPalette, unit: TemperatureUnit)] = [
+    (25.0, false, true, "25-emerald", .standard, .celsius),
+    (32.4, false, true, "32.4-green", .standard, .celsius),
+    (36.8, true, true, "36.8-green-label", .standard, .celsius),
+    (38.5, false, true, "38.5-yellow", .standard, .celsius),
+    (39.3, false, true, "39.3-red", .standard, .celsius),
+    (40.3, false, true, "40.3-purple", .standard, .celsius),
+    (41.5, true, true, "41.5-purple-label", .standard, .celsius),
+    (36.8, false, false, "light-36.8-green", .standard, .celsius),
+    (38.5, false, true, "cb-38.5-yellow", .colorblind, .celsius),
+    (40.3, false, true, "cb-40.3-vermillion", .colorblind, .celsius),
+    (40.3, true, true, "fahrenheit-104.5-label", .standard, .fahrenheit),
 ]
 
 var failed = false
 for c in cases {
-    let (png, ink, layoutOK) = render(temp: c.temp, label: c.label, dark: c.dark, name: c.name, checkLayout: c.name.contains("label") && !c.name.contains("crushed"))
+    let (png, ink, layoutOK) = render(temp: c.temp, label: c.label, dark: c.dark, name: c.name, checkLayout: c.name.contains("label") && !c.name.contains("crushed"),
+                                   palette: c.palette, unit: c.unit)
     try? png.write(to: URL(fileURLWithPath: "\(dir)/\(c.name).png"))
     let ok = ink > 0.02 && layoutOK != false
     if !ok { failed = true }
@@ -109,6 +128,11 @@ if failed {
     print("some renders look empty")
     exit(1)
 }
+
+// 无读数状态：不应崩溃，且不应出现彩色填充
+let empty = render(temp: nil, label: true, dark: true, name: "unavailable")
+try? empty.png.write(to: URL(fileURLWithPath: "\(dir)/unavailable.png"))
+print(String(format: "unavailable: ink=%.1f%%", empty.ink * 100))
 
 // 防御检查：64pt 宽度（状态栏项长度没跟上）却开着文字开关时，
 // 文字应自动让位，温度条宽度与无文字档一致，不被挤压

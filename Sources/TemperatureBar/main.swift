@@ -1,10 +1,11 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let prefs = Preferences()
     private var controller: StatusBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = StatusBarController()
+        let controller = StatusBarController(prefs: prefs)
         controller.start()
         self.controller = controller
     }

@@ -16,5 +16,9 @@ let package = Package(
             dependencies: ["TempBarKit"],
             path: "Sources/TempBarPreview"
         ),
+        .testTarget(
+            name: "TempBarKitTests",
+            dependencies: ["TempBarKit"]
+        ),
     ]
 )
