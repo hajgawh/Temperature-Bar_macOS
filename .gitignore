@@ -1,0 +1,5 @@
+.build/
+TemperatureBar.app/
+.DS_Store
+*.xcodeproj
+.swiftpm/
