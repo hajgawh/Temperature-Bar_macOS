@@ -1,5 +1,7 @@
 <div align="center">
 
+中文 | [English](README.en.md)
+
 # Temperature Bar
 
 **在 macOS 菜单栏用一条彩色胶囊，实时显示 MacBook 电池温度**
