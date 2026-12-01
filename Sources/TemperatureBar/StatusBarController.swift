@@ -181,7 +181,6 @@ final class StatusBarController: NSObject {
             lines.append(String(localized: "电池包（IORegistry）：\(formatted(reading.pack))"))
             lines.append(String(localized: "（SMC 不可用，使用 IORegistry 数据）"))
         }
-        button.toolTip = lines.joined(separator: "\n")
         button.setAccessibilityLabel(String(localized: "电池温度：\(formatted(barView.temperature))"))
         button.setAccessibilityHelp(lines.joined(separator: "，"))
     }
