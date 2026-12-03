@@ -29,7 +29,7 @@
 - 🎨 **Configurable**: settings window (⌘,) for refresh interval, temperature thresholds, units, and color scheme (including a color-blind friendly palette)
 - 🪟 **Liquid Glass**: uses the system glass material on macOS 26+ (`NSGlassEffectView`), degrades to a translucent pill on older systems
 - 🚀 **Launch at login**: based on `SMAppService`, guides you to System Settings when approval is needed
-- ♿ **Accessible**: VoiceOver reads the current temperature; tooltip on hover
+- ♿ **Accessible**: VoiceOver reads the current temperature and sensor details
 - 🌐 **Bilingual**: English and Simplified Chinese, follows the system language
 - 🔋 **Energy-friendly**: the timer tolerates coalesced wakeups; polling pauses while the display is off or the Mac is asleep
 - 🔒 **Privacy-safe**: all data comes from the local SMC / IORegistry — **no network requests, no permission prompts, no data collection**; no root required
@@ -54,7 +54,7 @@ Heating crosses a tier immediately; cooling must drop 0.3 °C below the threshol
 
 ### Download a prebuilt copy
 
-Grab `TemperatureBar.app` from [Releases](../../releases) and drag it into `/Applications`.
+Download the latest `TemperatureBar-*.zip` (e.g. `TemperatureBar-0.1.1.zip`) from [Releases](../../releases), unzip it, and drag `TemperatureBar.app` into `/Applications`.
 
 > [!NOTE]
 > Builds are ad-hoc signed and not notarized, so Gatekeeper will warn on first launch. Either:

@@ -29,7 +29,7 @@
 - 🎨 **可配置**：设置窗口（⌘,）可调刷新间隔、温度阈值、单位、配色（含红绿色弱友好配色）
 - 🪟 **Liquid Glass**：macOS 26+ 自动使用系统玻璃材质（`NSGlassEffectView`），旧系统降级为半透明胶囊
 - 🚀 **登录自启**：基于 `SMAppService`，需要批准时会引导到系统设置
-- ♿ **无障碍**：VoiceOver 可读出当前温度，悬停显示 tooltip
+- ♿ **无障碍**：支持 VoiceOver 朗读当前温度与传感器详情
 - 🌐 **中英双语**：跟随系统语言
 - 🔋 **省电**：Timer 允许系统合并唤醒，息屏 / 睡眠时暂停轮询
 - 🔒 **隐私安全**：全部数据来自本机 SMC / IORegistry，**无网络请求、无权限弹窗、不收集任何数据**；无需 root
@@ -54,7 +54,7 @@
 
 ### 下载预编译版本
 
-前往 [Releases](../../releases) 下载 `TemperatureBar.app`，拖入 `/Applications` 即可。
+前往 [Releases](../../releases) 下载最新的 `TemperatureBar-*.zip`（如 `TemperatureBar-0.1.1.zip`），解压后将 `TemperatureBar.app` 拖入 `/Applications` 即可。
 
 > [!NOTE]
 > 当前构建为 ad-hoc 签名、未经公证，首次打开会触发 Gatekeeper 提示。任选其一：
