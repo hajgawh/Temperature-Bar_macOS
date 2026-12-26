@@ -23,7 +23,7 @@
 - 🌡️ **Temperature at a glance**: pill progress bar with graded colors, plus a breathing-pulse warning when it maxes out (animation is disabled automatically when Reduce Motion is on)
 - 🧲 **No boundary flicker**: 0.3 °C hysteresis between tiers and exponential smoothing on readings — values jittering around 39.9/40.0 won't flip back and forth between red and purple
 - 🔢 **Optional numeric readout**: show the value next to the bar (e.g. `36.8°`), °C / °F supported
-- 📈 **Mini chart**: last 30 minutes of temperature history right in the menu (Swift Charts)
+- 📈 **Mini chart**: system power (left axis, W) and selected battery temperature (right axis, °C / °F) over the last 30 minutes, with current power and charging status
 - 🔋 **Per-cell choice**: reads both battery temperature sensors on Apple Silicon (TB1T / TB2T); switch between Battery 1 / Battery 2 / the higher of the two; sensors your machine doesn't have are greyed out automatically
 - 🛟 **Automatic fallback**: when SMC is unavailable, falls back to the battery temperature from IORegistry (public API)
 - 🎨 **Configurable**: settings window (⌘,) for refresh interval, temperature thresholds, units, and color scheme (including a color-blind friendly palette)
@@ -32,7 +32,7 @@
 - ♿ **Accessible**: VoiceOver reads the current temperature and sensor details
 - 🌐 **Bilingual**: English and Simplified Chinese, follows the system language
 - 🔋 **Energy-friendly**: the timer tolerates coalesced wakeups; polling pauses while the display is off or the Mac is asleep
-- 🔒 **Privacy-safe**: all data comes from the local SMC / IORegistry — **no network requests, no permission prompts, no data collection**; no root required
+- 🔒 **Privacy-safe**: all data comes from the local SMC / IORegistry — **no network requests, no permission prompts, no automatic sensor logs**; no root required
 
 ## 🌡️ Temperature scale
 
@@ -92,14 +92,25 @@ All UI strings live in `scripts/gen_xcstrings.py`; run `make strings` after edit
 
 ## ⚙️ How it works
 
-The app opens the `AppleSMC` user client via IOKit (read-only) and polls the battery temperature sensor keys at the configured interval (2 s by default):
+The app opens the `AppleSMC` user client via IOKit (read-only) and polls the following sensor keys at the configured interval (2 s by default):
 
 - `TB1T` — battery pack 1 temperature
 - `TB2T` — battery pack 2 temperature
+- `PSTR` — System Total power (W). The temperature chart still works if power is unavailable.
+
+Each sample includes the timestamp, both raw temperatures, system power and the `ExternalConnected` and `IsCharging` flags from `AppleSmartBattery`. By default the app keeps 30 minutes of history in memory and clears it on quit. Switching temperature sources redraws the full history. Sleep and missing samples leave gaps in the lines.
 
 If SMC is unavailable, it falls back to the battery temperature in IORegistry (`Temperature` under `AppleSmartBattery`, or on newer models `AppleSmartBatteryPack` → `BatteryData` → `Temperature`, in 0.01 °C units).
 
 The SMC layer is adapted from [exelban/stats](https://github.com/exelban/stats) (MIT). Beyond that, the app touches no other system services and makes no network requests.
+
+### Chart and CSV export
+
+The axes scale independently. The left axis starts at 0W. Only measured temperatures set the right axis range. The dashed threshold appears when it falls within that range.
+
+- **Export Last 30 Minutes…** saves a snapshot of the current history.
+- **Start Continuous Recording…** writes each new sample to a local CSV until you select **Stop Continuous Recording** or quit. The file retains samples beyond the 30-minute chart window. Sampling pauses during display and system sleep. Recording does not restart automatically.
+- Each row includes a UTC timestamp with milliseconds, System Total in watts, both raw temperatures in °C, external power and charging flags, and a segment start flag. Flags use 1 or 0. The first row and the first sample after a break start a segment. Missing fields stay empty.
 
 ## ❓ FAQ
 
@@ -113,7 +124,7 @@ Your machine has neither the matching SMC keys nor an IORegistry battery tempera
 It reads raw SMC sensor values (SP78 type, 1/256 °C resolution) — the same "Battery 1 / Battery 2" values iStat Menus or Stats show. With "smooth readings" enabled, the bar shows the exponentially smoothed value (~6 s time constant) while the menu shows the raw value.
 
 **What about energy use?**
-It reads once every 2 s by default (1 / 5 / 10 s selectable), only 2 IOKit calls per tick (key info is cached); the timer tolerates coalesced wakeups and pauses during display sleep and system sleep.
+It reads once every 2 s by default (1 / 5 / 10 s selectable), and caches SMC key info. The timer allows coalesced wakeups and pauses during display sleep and system sleep.
 
 ## 🗺️ Roadmap
 
@@ -136,14 +147,16 @@ Sources/
 ├── TempBarKit/                 # Reusable library (UI-free logic is unit-testable)
 │   ├── SMC.swift               # AppleSMC user client (adapted from Stats, MIT) + IORegistry fallback
 │   ├── SMCDecoder.swift        # Raw SMC / IORegistry byte decoding (pure functions)
-│   ├── BatteryMonitor.swift    # TB1T/TB2T reads, source selection & fallback
-│   ├── TemperatureScale.swift  # Tiers/hysteresis/fraction, smoothing, history, units
+│   ├── BatteryMonitor.swift    # Temperature, system power and charging state
+│   ├── SensorCSV.swift         # Snapshot export and continuous recording
+│   ├── SensorHistory.swift     # Rolling samples, line segments and axis scaling
+│   ├── TemperatureScale.swift  # Tiers/hysteresis/fraction, smoothing, units
 │   └── TempBarView.swift       # Pill temperature bar view + palettes + Liquid Glass wrapper
 ├── TemperatureBar/             # The app itself
 │   ├── StatusBarController.swift  # NSStatusItem, menu, polling, login item
 │   ├── Preferences.swift       # UserDefaults-backed preferences
 │   ├── SettingsView.swift      # SwiftUI settings window
-│   └── HistoryChartView.swift  # In-menu temperature chart
+│   └── HistoryChartView.swift  # Dual-axis power and temperature chart
 └── TempBarPreview/             # Offscreen render tests + sensor probe tool (not shipped in the app)
 Tests/TempBarKitTests/          # Unit tests
 Support/                        # Info.plist, Localizable.xcstrings

@@ -15,6 +15,9 @@ if CommandLine.arguments.contains("--probe") {
     print("TB1T (Battery 1):  \(fmt(reading.battery1))")
     print("TB2T (Battery 2):  \(fmt(reading.battery2))")
     print("IORegistry pack:   \(fmt(reading.pack))")
+    print("PSTR (System):     " + (reading.systemWatts.map { String(format: "%.2fW", $0) } ?? "n/a"))
+    print("ExternalConnected: " + (reading.externalConnected.map(String.init) ?? "n/a"))
+    print("IsCharging:        " + (reading.isCharging.map(String.init) ?? "n/a"))
     exit(0)
 }
 

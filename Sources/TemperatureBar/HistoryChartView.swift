@@ -2,133 +2,164 @@ import Charts
 import SwiftUI
 import TempBarKit
 
-/// 菜单中迷你温度曲线的数据模型
 final class HistoryModel: ObservableObject {
-    @Published var samples: [TemperatureSample] = []
+    @Published var samples: [SensorSample] = []
+    @Published var latest = BatteryMonitor.Reading()
+    @Published var source: BatteryMonitor.Source = .max
     @Published var unit: TemperatureUnit = .celsius
     @Published var scale: TemperatureScale = .default
     @Published var palette: ColorPalette = .standard
-    @Published var window: TimeInterval = 30 * 60
 }
 
 struct HistoryChartView: View {
     @ObservedObject var model: HistoryModel
 
-    static let size = CGSize(width: 280, height: 120)
+    static let size = CGSize(width: 352, height: 178)
+
+    private var powerColor: Color { model.palette == .standard ? .blue : .purple }
+
+    private var status: String {
+        let r = model.latest
+        if r.isCharging == true { return String(localized: "充电中") }
+        if r.externalConnected == false { return String(localized: "电池供电") }
+        if r.externalConnected == true && r.isCharging == false { return String(localized: "已接电，未充电") }
+        return String(localized: "充电状态未知")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let power = SensorPoint.series(model.samples) { $0.systemWatts }
+        let temp = SensorPoint.series(model.samples) { $0.value(for: model.source) }
+        let range = temp.map(\.value)
+        let watts = model.latest.systemWatts.map { String(format: "%.1fW", $0) } ?? "—"
+        VStack(spacing: 5) {
             HStack {
                 Text("最近 30 分钟")
                 Spacer()
-                if let range = rangeText {
-                    Text(verbatim: range).monospacedDigit()
+                Text(verbatim: status)
+            }
+            .foregroundStyle(.secondary)
+            HStack {
+                Label {
+                    HStack(spacing: 4) {
+                        Text("整机功耗")
+                        Text(verbatim: watts)
+                    }
+                } icon: {
+                    Image(systemName: "bolt.fill").foregroundStyle(powerColor)
+                }
+                Spacer()
+                if let lo = range.min(), let hi = range.max() {
+                    Label {
+                        Text(verbatim: model.unit.compactFormat(lo) + " – " + model.unit.format(hi))
+                    } icon: {
+                        Image(systemName: "thermometer.medium")
+                            .foregroundStyle(color(model.scale.rawLevel(for: temp.last?.value ?? hi)))
+                    }
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .monospacedDigit()
 
-            if model.samples.count < 2 {
+            if power.count < 2 && temp.count < 2 {
                 Text("正在收集数据…")
-                    .font(.caption)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                chart
+                chart(power: power, temp: temp)
             }
         }
+        .font(.caption)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .frame(width: Self.size.width, height: Self.size.height)
     }
 
-    private var chart: some View {
+    private func chart(power: [SensorPoint], temp: [SensorPoint]) -> some View {
         let unit = model.unit
         let now = model.samples.last?.date ?? Date()
+        let times = (0...3).map { now.addingTimeInterval(Double($0 - 3) * SensorHistory.window / 3) }
+        let critical = unit.convert(fromCelsius: model.scale.critical)
+        let axes = HistoryAxes(temperatures: temp.map { unit.convert(fromCelsius: $0.value) },
+                               maxWatts: power.map(\.value).max() ?? 0)
+        let gradient = lineGradient(domain: axes.domain)
         return Chart {
-            ForEach(model.samples, id: \.date) { sample in
-                LineMark(x: .value("时间", sample.date),
-                         y: .value("温度", unit.convert(fromCelsius: sample.value)))
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(lineGradient)
+            ForEach(power, id: \.date) { point in
+                LineMark(x: .value("时间", point.date),
+                         y: .value("整机功耗", axes.position(watts: point.value)),
+                         series: .value("整机功耗", "p\(point.segment)"))
+                    .foregroundStyle(powerColor.opacity(0.7))
+                    .lineStyle(StrokeStyle(lineWidth: 1))
+                    .accessibilityValue(Text(verbatim: String(format: "%.1fW", point.value)))
             }
-            RuleMark(y: .value("爆表", unit.convert(fromCelsius: model.scale.critical)))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                .foregroundStyle(Color(nsColor: model.palette.color(for: .critical)).opacity(0.6))
+            ForEach(temp, id: \.date) { point in
+                LineMark(x: .value("时间", point.date),
+                         y: .value("温度", unit.convert(fromCelsius: point.value)),
+                         series: .value("温度", "t\(point.segment)"))
+                    .foregroundStyle(gradient)
+                    .alignsMarkStylesWithPlotArea()
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
+            }
+            if !temp.isEmpty && axes.domain.contains(critical) {
+                RuleMark(y: .value("爆表", critical))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    .foregroundStyle(color(.critical).opacity(0.6))
+            }
         }
-        .chartXScale(domain: now.addingTimeInterval(-model.window)...now)
-        .chartYScale(domain: yDomain)
+        .chartXScale(domain: now.addingTimeInterval(-SensorHistory.window)...now)
+        .chartYScale(domain: axes.domain)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .minute, count: 10)) { _ in
+            AxisMarks(values: times) { tick in
                 AxisGridLine()
-                AxisValueLabel(format: .dateTime.hour().minute())
+                AxisValueLabel(format: .dateTime.hour().minute(), centered: false,
+                               anchor: tick.index == 0 ? .topLeading : tick.index == 3 ? .topTrailing : .top)
             }
         }
         .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3))
+            if !power.isEmpty {
+                AxisMarks(position: .leading, values: axes.wattTicks.map(axes.position)) { tick in
+                    AxisTick()
+                    if axes.wattTicks.indices.contains(tick.index) {
+                        AxisValueLabel {
+                            Text(verbatim: String(format: "%.0fW", axes.wattTicks[tick.index]))
+                                .foregroundStyle(Color.primary)
+                        }
+                    }
+                }
+            }
+            if !temp.isEmpty {
+                AxisMarks(position: .trailing, values: axes.temperatureTicks) { tick in
+                    AxisGridLine()
+                    if let value = tick.as(Double.self) {
+                        AxisValueLabel {
+                            Text(verbatim: String(format: "%.0f", value) + unit.symbol)
+                                .foregroundStyle(Color.primary)
+                        }
+                    }
+                }
+            }
         }
         .accessibilityLabel(Text("最近 30 分钟"))
     }
 
-    /// 按温度阈值分段着色：LinearGradient 在 LineMark 自身的包围盒（样本 min...max）内插值，
-    /// 因此需用样本自身的高低点而非 yDomain 来归一化各阈值位置
-    private var lineGradient: LinearGradient {
-        let values = model.samples.map(\.value)
-        let lo = values.min() ?? model.scale.barMin
-        let hi = values.max() ?? lo
+    private func color(_ level: HeatLevel) -> Color {
+        Color(nsColor: model.palette.color(for: level))
+    }
+
+    private func lineGradient(domain: ClosedRange<Double>) -> LinearGradient {
         let scale = model.scale
-        let palette = model.palette
-
-        func color(_ level: HeatLevel) -> Color {
-            Color(nsColor: palette.color(for: level))
-        }
-
-        let span = hi - lo
-        guard span > 0.001 else {
-            let c = color(scale.rawLevel(for: lo))
-            return LinearGradient(colors: [c, c], startPoint: .bottom, endPoint: .top)
-        }
-
-        var stops: [Gradient.Stop] = [
-            .init(color: color(scale.rawLevel(for: lo)), location: 0)
-        ]
         let boundaries: [(Double, HeatLevel, HeatLevel)] = [
             (scale.barMin, .cool, .normal),
             (scale.warm, .normal, .warm),
             (scale.hot, .warm, .hot),
             (scale.critical, .hot, .critical),
         ]
-        let eps: CGFloat = 0.004
-        for (threshold, below, above) in boundaries where threshold > lo && threshold < hi {
-            let p = CGFloat((threshold - lo) / span)
-            stops.append(.init(color: color(below), location: max(0, p - eps)))
-            stops.append(.init(color: color(above), location: min(1, p + eps)))
+        var stops: [Gradient.Stop] = []
+        for (threshold, below, above) in boundaries {
+            let value = model.unit.convert(fromCelsius: threshold)
+            let p = (value - domain.lowerBound) / (domain.upperBound - domain.lowerBound)
+            let position = min(1, max(0, p))
+            stops.append(.init(color: color(below), location: position))
+            stops.append(.init(color: color(above), location: position))
         }
-        stops.append(.init(color: color(scale.rawLevel(for: hi)), location: 1))
-
         return LinearGradient(stops: stops, startPoint: .bottom, endPoint: .top)
-    }
-
-    /// Y 轴范围（摄氏度）：覆盖数据与爆表线，至少 4 度跨度
-    private var yDomainCelsius: ClosedRange<Double> {
-        let values = model.samples.map(\.value) + [model.scale.critical]
-        var lo = values.min() ?? model.scale.barMin
-        var hi = values.max() ?? model.scale.critical
-        if hi - lo < 4 {
-            let mid = (hi + lo) / 2
-            lo = mid - 2
-            hi = mid + 2
-        }
-        return (lo - 0.5)...(hi + 0.5)
-    }
-
-    private var yDomain: ClosedRange<Double> {
-        let c = yDomainCelsius
-        return model.unit.convert(fromCelsius: c.lowerBound)...model.unit.convert(fromCelsius: c.upperBound)
-    }
-
-    private var rangeText: String? {
-        guard let lo = model.samples.map(\.value).min(), let hi = model.samples.map(\.value).max() else { return nil }
-        return "\(model.unit.format(lo)) – \(model.unit.format(hi))"
     }
 }

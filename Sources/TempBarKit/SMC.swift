@@ -195,6 +195,9 @@ final class SmartBatteryReader {
         if pack != 0 { IOObjectRelease(pack) }
     }
 
+    var externalConnected: Bool? { property(battery, "ExternalConnected") as? Bool }
+    var isCharging: Bool? { property(battery, "IsCharging") as? Bool }
+
     func temperature() -> Double? {
         if let raw = property(battery, "Temperature") as? NSNumber,
            let value = SmartBatteryDecoder.celsius(fromRaw: raw.intValue) {

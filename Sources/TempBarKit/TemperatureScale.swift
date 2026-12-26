@@ -114,52 +114,6 @@ public struct TemperatureSmoother {
     }
 }
 
-public struct TemperatureSample: Equatable {
-    public let date: Date
-    /// 摄氏度
-    public let value: Double
-
-    public init(date: Date, value: Double) {
-        self.date = date
-        self.value = value
-    }
-}
-
-/// 固定时间窗口的温度历史
-public struct TemperatureHistory: Equatable {
-    public var window: TimeInterval
-    public private(set) var samples: [TemperatureSample] = []
-
-    public init(window: TimeInterval = 30 * 60) {
-        self.window = window
-    }
-
-    public mutating func append(_ value: Double?, at date: Date = Date()) {
-        if let value, TemperatureScale.isPlausible(value) {
-            samples.append(TemperatureSample(date: date, value: value))
-        }
-        prune(now: date)
-    }
-
-    public mutating func prune(now: Date = Date()) {
-        let cutoff = now.addingTimeInterval(-window)
-        if let index = samples.firstIndex(where: { $0.date >= cutoff }) {
-            if index > 0 { samples.removeFirst(index) }
-        } else {
-            samples.removeAll()
-        }
-    }
-
-    public mutating func removeAll() {
-        samples.removeAll()
-    }
-
-    public var range: ClosedRange<Double>? {
-        guard let lo = samples.map(\.value).min(), let hi = samples.map(\.value).max() else { return nil }
-        return lo...hi
-    }
-}
-
 public enum TemperatureUnit: String, CaseIterable, Codable {
     case celsius
     case fahrenheit

@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 import TempBarKit
 
 final class StatusBarController: NSObject {
@@ -16,7 +17,7 @@ final class StatusBarController: NSObject {
     private var lastRefresh: Date?
     private var lastReading = BatteryMonitor.Reading()
     private var smoother = TemperatureSmoother()
-    private var history = TemperatureHistory()
+    private var history = SensorHistory()
     private let historyModel = HistoryModel()
     private var cancellables: Set<AnyCancellable> = []
     private var settingsWindow: SettingsWindowController?
@@ -27,6 +28,9 @@ final class StatusBarController: NSObject {
     private var sourceItems: [NSMenuItem] = []
     private var labelToggleItem: NSMenuItem?
     private var loginItem: NSMenuItem?
+    private var exportItem: NSMenuItem?
+    private var recordItem: NSMenuItem?
+    private var recorder: SensorRecorder?
 
     init(prefs: Preferences) {
         self.prefs = prefs
@@ -73,8 +77,8 @@ final class StatusBarController: NSObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.smoother.reset()
-                self?.history.removeAll()
-                self?.refresh()
+                self?.updateBar(interval: 0)
+                self?.updateDescriptions()
             }
             .store(in: &cancellables)
 
@@ -93,6 +97,7 @@ final class StatusBarController: NSObject {
         barView.scale = prefs.scale
         statusItem?.length = TempBarView.preferredWidth(showLabel: prefs.showLabel)
 
+        historyModel.source = prefs.source
         historyModel.unit = prefs.unit
         historyModel.scale = prefs.scale
         historyModel.palette = prefs.palette
@@ -126,6 +131,7 @@ final class StatusBarController: NSObject {
 
     @objc private func pausePolling() {
         isPaused = true
+        history.interrupt()
         timer?.invalidate()
         timer = nil
     }
@@ -143,9 +149,27 @@ final class StatusBarController: NSObject {
         let interval = lastRefresh.map { now.timeIntervalSince($0) } ?? prefs.pollInterval
         lastRefresh = now
 
-        let reading = monitor.readAll(includeRegistry: isMenuOpen)
-        lastReading = reading
-        let raw = reading.value(for: prefs.source)
+        lastReading = monitor.readAll(includeRegistry: isMenuOpen)
+        history.append(lastReading, at: now, pollInterval: prefs.pollInterval)
+        if let recorder, let sample = history.samples.last {
+            do {
+                try recorder.append(sample)
+            } catch {
+                self.recorder = nil
+                try? recorder.close()
+                showRecordingError(error)
+            }
+        }
+        updateBar(interval: interval)
+        updateDescriptions()
+        if isMenuOpen {
+            historyModel.samples = history.samples
+            updateMenuInfo()
+        }
+    }
+
+    private func updateBar(interval: TimeInterval) {
+        let raw = lastReading.value(for: prefs.source)
 
         let display: Double?
         if prefs.smoothing {
@@ -155,13 +179,6 @@ final class StatusBarController: NSObject {
             display = raw
         }
         barView.temperature = display
-
-        history.append(raw, at: now)
-        updateDescriptions()
-        if isMenuOpen {
-            updateMenuInfo()
-            historyModel.samples = history.samples
-        }
     }
 
     // MARK: - Tooltip / 无障碍
@@ -229,6 +246,18 @@ final class StatusBarController: NSObject {
         menu.addItem(login)
         loginItem = login
 
+        let export = NSMenuItem(title: String(localized: "导出最近 30 分钟…"),
+                                action: #selector(exportHistory), keyEquivalent: "")
+        export.target = self
+        exportItem = export
+        menu.addItem(export)
+
+        let record = NSMenuItem(title: "", action: #selector(toggleRecording), keyEquivalent: "")
+        record.target = self
+        recordItem = record
+        menu.addItem(record)
+        menu.addItem(.separator())
+
         let settings = NSMenuItem(title: String(localized: "设置…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -243,6 +272,7 @@ final class StatusBarController: NSObject {
 
     private func updateMenuInfo() {
         let reading = lastReading
+        historyModel.latest = reading
         b1InfoItem?.title = String(localized: "Battery 1（TB1T）：\(formatted(reading.battery1))")
         b2InfoItem?.title = String(localized: "Battery 2（TB2T）：\(formatted(reading.battery2))")
         packInfoItem?.title = String(localized: "电池包（IORegistry）：\(formatted(reading.pack))")
@@ -255,6 +285,9 @@ final class StatusBarController: NSObject {
             item.isEnabled = reading.isAvailable(src) || src == prefs.source
         }
         labelToggleItem?.state = prefs.showLabel ? .on : .off
+        exportItem?.isEnabled = !history.samples.isEmpty
+        recordItem?.title = recorder == nil ? String(localized: "开始连续记录…") : String(localized: "停止连续记录")
+        recordItem?.state = recorder == nil ? .off : .on
         updateLoginItem()
     }
 
@@ -287,6 +320,57 @@ final class StatusBarController: NSObject {
             settingsWindow = SettingsWindowController(prefs: prefs)
         }
         settingsWindow?.present()
+    }
+
+    // MARK: - CSV
+
+    private func csvDestination(prefix: String) -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.canCreateDirectories = true
+        let timestamp = Date().ISO8601Format().replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "TemperatureBar-\(prefix)-\(timestamp).csv"
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @objc private func exportHistory() {
+        history.prune()
+        let snapshot = history.samples
+        guard !snapshot.isEmpty, let url = csvDestination(prefix: "30min") else { return }
+        if let recorder, recorder.isRecording(to: url) {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "此文件正在记录中，请选择其他文件名。")
+            alert.runModal()
+            return
+        }
+        do {
+            try SensorCSV.export(snapshot, to: url)
+        } catch {
+            showRecordingError(error)
+        }
+    }
+
+    @objc private func toggleRecording() {
+        do {
+            if let recorder {
+                self.recorder = nil
+                try recorder.close()
+            } else if let url = csvDestination(prefix: "session") {
+                recorder = try SensorRecorder(url: url)
+            }
+        } catch {
+            showRecordingError(error)
+        }
+    }
+
+    private func showRecordingError(_ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "无法写入 CSV 文件")
+        alert.informativeText = error.localizedDescription
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     // MARK: - 登录项

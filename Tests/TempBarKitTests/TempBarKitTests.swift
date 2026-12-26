@@ -135,32 +135,69 @@ final class TemperatureSmootherTests: XCTestCase {
     }
 }
 
-final class TemperatureHistoryTests: XCTestCase {
-    func testPrunesOutsideWindow() {
-        var h = TemperatureHistory(window: 60)
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        h.append(30, at: t0)
-        h.append(31, at: t0.addingTimeInterval(30))
-        h.append(32, at: t0.addingTimeInterval(90))
-        XCTAssertEqual(h.samples.map(\.value), [31, 32])
-        XCTAssertEqual(h.range, 31...32)
+final class SensorHistoryTests: XCTestCase {
+    private let origin = Date(timeIntervalSince1970: 1_000)
+    private var history = SensorHistory()
+
+    private func append(_ t: Double, watts: Double? = 12, connected: Bool? = true, charging: Bool? = false) {
+        let reading = BatteryMonitor.Reading(battery1: 32, battery2: 35, pack: 33,
+                                             systemWatts: watts, externalConnected: connected, isCharging: charging)
+        history.append(reading, at: origin.addingTimeInterval(t), pollInterval: 2)
     }
 
-    func testSkipsInvalidValues() {
-        var h = TemperatureHistory()
-        h.append(nil)
-        h.append(0)
-        h.append(36.5)
-        XCTAssertEqual(h.samples.count, 1)
+    func testWindowIncludesBoundaryAndExpiresWithoutNewReadings() {
+        append(0)
+        append(2)
+        append(1802)
+        XCTAssertEqual(history.samples.map(\.date), [2, 1802].map { origin.addingTimeInterval($0) })
+        history.prune(now: origin.addingTimeInterval(3603))
+        XCTAssertTrue(history.samples.isEmpty)
     }
 
-    func testPruneEverything() {
-        var h = TemperatureHistory(window: 10)
-        let t0 = Date(timeIntervalSince1970: 1_000)
-        h.append(30, at: t0)
-        h.prune(now: t0.addingTimeInterval(100))
-        XCTAssertTrue(h.samples.isEmpty)
-        XCTAssertNil(h.range)
+    func testSourceSelectionReusesSameSamplesAndPreservesPowerState() {
+        append(0, watts: 9, connected: false)
+        append(2, watts: 17)
+        append(4, watts: 21, charging: true)
+        let readings = history.samples.map(\.reading)
+        XCTAssertEqual(readings.map(\.externalConnected), [false, true, true])
+        XCTAssertEqual(readings.map(\.isCharging), [false, false, true])
+        XCTAssertEqual(readings.map(\.systemWatts), [9, 17, 21])
+        XCTAssertEqual(readings.map { $0.value(for: .battery1) }, [32, 32, 32])
+        XCTAssertEqual(readings.map { $0.value(for: .battery2) }, [35, 35, 35])
+        XCTAssertEqual(readings.map { $0.value(for: .max) }, [35, 35, 35])
+    }
+
+    func testPartialSamplePreservesMissingSensorsAndChargeState() {
+        let r = BatteryMonitor.Reading(pack: 36, systemWatts: 10)
+        history.append(r, at: origin, pollInterval: 2)
+        let sample = history.samples.first?.reading
+        XCTAssertNil(sample?.battery1)
+        XCTAssertNil(sample?.battery2)
+        XCTAssertNil(sample?.isCharging)
+        XCTAssertNil(sample?.externalConnected)
+        XCTAssertEqual(sample?.value(for: .max), 36)
+        XCTAssertEqual(sample?.systemWatts, 10)
+    }
+
+    func testInvalidPowerDoesNotBecomeZeroOrBreakTemperature() {
+        for (index, power) in [0.0, -1, .nan, .infinity, 10].enumerated() {
+            append(Double(index) * 2, watts: power)
+        }
+        let power = SensorPoint.series(history.samples) { $0.systemWatts }
+        let temp = SensorPoint.series(history.samples) { $0.battery1 }
+        XCTAssertEqual(power.map(\.value), [0, 10])
+        XCTAssertNotEqual(power.first?.segment, power.last?.segment)
+        XCTAssertEqual(temp.count, 5)
+        XCTAssertEqual(temp.first?.segment, temp.last?.segment)
+    }
+
+    func testNoInterpolationAcrossSleepOrMissingPolls() {
+        append(0)
+        append(2.5)
+        history.interrupt()
+        append(4)
+        append(24)
+        XCTAssertEqual(history.samples.map(\.startsSegment), [true, false, true, true])
     }
 }
 
@@ -197,5 +234,97 @@ final class TemperatureUnitTests: XCTestCase {
     func testFormatting() {
         XCTAssertEqual(TemperatureUnit.celsius.format(36.84), "36.8 °C")
         XCTAssertEqual(TemperatureUnit.fahrenheit.compactFormat(40), "104.0°")
+    }
+}
+
+final class HistoryAxesTests: XCTestCase {
+    func testWattsUseIndependentScaleForBothUnits() {
+        for unit in TemperatureUnit.allCases {
+            let values = [27.6, 28.8, 40.5].map { unit.convert(fromCelsius: $0) }
+            let axes = HistoryAxes(temperatures: values, maxWatts: 37.08)
+            XCTAssertTrue(values.allSatisfy { axes.domain.contains($0) })
+            XCTAssertEqual(axes.wattTicks, [0, 10, 20, 30, 40])
+            XCTAssertEqual(axes.position(watts: 0), axes.domain.lowerBound)
+            XCTAssertEqual(axes.position(watts: 40), axes.domain.upperBound)
+            XCTAssertEqual(axes.position(watts: 20), (axes.domain.lowerBound + axes.domain.upperBound) / 2)
+        }
+    }
+
+    func testMissingTemperatureOrZeroPowerHasFiniteScale() {
+        let axes = HistoryAxes(temperatures: [], maxWatts: 0)
+        XCTAssertTrue(axes.temperatureTicks.allSatisfy { $0.isFinite })
+        XCTAssertTrue(axes.position(watts: 0).isFinite)
+        XCTAssertGreaterThan(axes.wattTicks.last ?? 0, 0)
+    }
+
+    func testPowerSpikeDoesNotMoveTemperaturesOrForceCriticalLine() {
+        let temps = [29.4, 30.2, 31.1]
+        let low = HistoryAxes(temperatures: temps, maxWatts: 8)
+        let high = HistoryAxes(temperatures: temps, maxWatts: 55)
+        XCTAssertEqual(low.domain, high.domain)
+        XCTAssertEqual(low.temperatureTicks, high.temperatureTicks)
+        XCTAssertNotEqual(low.wattTicks, high.wattTicks)
+        XCTAssertFalse(low.domain.contains(40))
+        let hotter = HistoryAxes(temperatures: temps + [42.2], maxWatts: 8)
+        XCTAssertEqual(hotter.wattTicks, low.wattTicks)
+        XCTAssertTrue(hotter.domain.contains(42.2))
+    }
+}
+
+final class SensorCSVTests: XCTestCase {
+    private let origin = Date(timeIntervalSince1970: 1_800_000_000.125)
+
+    func testSnapshotUsesRawTemperaturesAndEmptyFields() throws {
+        var history = SensorHistory()
+        history.append(.init(battery1: 31, battery2: 29), at: origin, pollInterval: 2)
+        history.append(.init(battery2: 28.75, pack: 30, externalConnected: true, isCharging: false),
+                       at: origin.addingTimeInterval(2), pollInterval: 2)
+        history.prune(now: origin.addingTimeInterval(1801))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try SensorCSV.export(history.samples, to: url)
+        let data = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertEqual(data, SensorCSV.header + "2027-01-15T08:00:02.125Z,,,28.75,1,0,1\n")
+    }
+
+    func testTimestampsRoundTripAtMillisecondPrecision() throws {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let time = "2026-12-16T11:07:44.800Z"
+        var history = SensorHistory()
+        history.append(.init(), at: try XCTUnwrap(formatter.date(from: time)), pollInterval: 2)
+        XCTAssertTrue(SensorCSV.row(try XCTUnwrap(history.samples.first)).hasPrefix(time + ","))
+    }
+
+    func testContinuousRecordingSurvivesRollingWindowAndMarksGaps() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = try SensorRecorder(url: url)
+        XCTAssertTrue(recorder.isRecording(to: url))
+        XCTAssertFalse(recorder.isRecording(to: url.appendingPathExtension("other")))
+        let alias = url.appendingPathExtension("link")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url)
+        defer { try? FileManager.default.removeItem(at: alias) }
+        XCTAssertTrue(recorder.isRecording(to: alias))
+        var history = SensorHistory()
+        let r = BatteryMonitor.Reading(battery1: 32.5, battery2: 29, systemWatts: 17.25,
+                                       externalConnected: true, isCharging: true)
+        for t in [0.0, 2.0, 1804.0] {
+            history.append(r, at: origin.addingTimeInterval(t), pollInterval: 2)
+            try recorder.append(XCTUnwrap(history.samples.last))
+        }
+        try recorder.close()
+        XCTAssertEqual(history.samples.count, 1)
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertTrue(lines[1].hasSuffix(",17.25,32.5,29.0,1,1,1"))
+        XCTAssertTrue(lines[2].hasSuffix(",1,1,0"))
+        XCTAssertTrue(lines[3].hasSuffix(",1,1,1"))
+        XCTAssertThrowsError(try recorder.append(XCTUnwrap(history.samples.last)))
+    }
+
+    func testRecordingRejectsUnwritableDestination() {
+        XCTAssertThrowsError(try SensorRecorder(url: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString).appendingPathComponent("test.csv")))
     }
 }

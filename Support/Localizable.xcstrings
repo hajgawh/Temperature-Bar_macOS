@@ -113,6 +113,54 @@
         }
       }
     },
+    "停止连续记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Continuous Recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止连续记录"
+          }
+        }
+      }
+    },
+    "充电中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Charging"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "充电中"
+          }
+        }
+      }
+    },
+    "充电状态未知": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Charging status unknown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "充电状态未知"
+          }
+        }
+      }
+    },
     "刷新间隔": {
       "localizations": {
         "en": {
@@ -193,6 +241,38 @@
         }
       }
     },
+    "导出最近 30 分钟…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Last 30 Minutes…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出最近 30 分钟…"
+          }
+        }
+      }
+    },
+    "已接电，未充电": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugged in, not charging"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已接电，未充电"
+          }
+        }
+      }
+    },
     "平滑读数": {
       "localizations": {
         "en": {
@@ -205,6 +285,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "平滑读数"
+          }
+        }
+      }
+    },
+    "开始连续记录…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Continuous Recording…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始连续记录…"
           }
         }
       }
@@ -269,6 +365,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "数据源"
+          }
+        }
+      }
+    },
+    "整机功耗": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Total"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "整机功耗"
+          }
+        }
+      }
+    },
+    "无法写入 CSV 文件": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Write CSV File"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法写入 CSV 文件"
           }
         }
       }
@@ -401,6 +529,22 @@
         }
       }
     },
+    "此文件正在记录中，请选择其他文件名。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording to this file. Choose a different name."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件正在记录中，请选择其他文件名。"
+          }
+        }
+      }
+    },
     "温度": {
       "localizations": {
         "en": {
@@ -477,6 +621,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "爆表（占满）"
+          }
+        }
+      }
+    },
+    "电池供电": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On battery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电池供电"
           }
         }
       }
