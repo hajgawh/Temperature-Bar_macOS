@@ -54,7 +54,7 @@
 
 ### 下载预编译版本
 
-前往 [Releases](../../releases) 下载最新的 `TemperatureBar-*.zip`（如 `TemperatureBar-0.1.1.zip`），解压后将 `TemperatureBar.app` 拖入 `/Applications` 即可。
+前往 [Releases](../../releases) 下载最新的 `TemperatureBar-*.zip`（如 `TemperatureBar-0.2.0.zip`），解压后将 `TemperatureBar.app` 拖入 `/Applications` 即可。
 
 > [!NOTE]
 > 当前构建为 ad-hoc 签名、未经公证，首次打开会触发 Gatekeeper 提示。任选其一：

@@ -54,7 +54,7 @@ Heating crosses a tier immediately; cooling must drop 0.3 °C below the threshol
 
 ### Download a prebuilt copy
 
-Download the latest `TemperatureBar-*.zip` (e.g. `TemperatureBar-0.1.1.zip`) from [Releases](../../releases), unzip it, and drag `TemperatureBar.app` into `/Applications`.
+Download the latest `TemperatureBar-*.zip` (e.g. `TemperatureBar-0.2.0.zip`) from [Releases](../../releases), unzip it, and drag `TemperatureBar.app` into `/Applications`.
 
 > [!NOTE]
 > Builds are ad-hoc signed and not notarized, so Gatekeeper will warn on first launch. Either:
